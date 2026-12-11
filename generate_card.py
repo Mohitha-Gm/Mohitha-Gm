@@ -8,7 +8,7 @@ import html
 import json
 import os
 import sys
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 # ==========================================
 # CONFIGURATION
@@ -25,7 +25,49 @@ TEXT_START_X = 390
 GRID_PITCH = 5
 IMG_TARGET_COLS = 72
 IMG_TARGET_ROWS = 96
+SANTA_HAT = True  # Festive Christmas cap on the avatar; set False to remove
 # ==========================================
+
+
+def add_santa_hat(img: Image.Image) -> Image.Image:
+    """Draw a Santa hat on the avatar (coordinates tuned for the 736x736 pfp)."""
+    ss = 4  # supersampling for smooth edges
+    w, h = img.size
+    s = w / 736
+    layer = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+
+    def pts(points):
+        return [(x * s * ss, y * s * ss) for x, y in points]
+
+    def circle(cx, cy, r, fill):
+        d.ellipse(pts([(cx - r, cy - r), (cx + r, cy + r)]), fill=fill)
+
+    red, dark_red = (236, 38, 52, 255), (176, 18, 34, 255)
+    white, shade = (248, 248, 248, 255), (214, 218, 224, 255)
+
+    # Hat tilted back: brim higher at the forehead, lower behind the head,
+    # tip drooping backwards (to the right, behind her head)
+    d.polygon(pts([(185, 165), (195, 95), (250, 40), (330, 8), (420, 0), (500, 22),
+                   (565, 65), (612, 118), (590, 175), (578, 212)]), fill=red)
+    d.polygon(pts([(612, 118), (565, 65), (505, 35), (540, 95), (565, 165)]), fill=dark_red)
+
+    # Fluffy white brim
+    x0, y0, x1, y1 = 180, 160, 580, 215
+    d.line(pts([(x0, y0), (x1, y1)]), fill=shade, width=int(66 * s * ss))
+    n = 9
+    for i in range(n + 1):
+        t = i / n
+        cx, cy = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+        circle(cx, cy + 4, 35, shade)
+        circle(cx, cy - 3, 31, white)
+
+    # Pom-pom
+    circle(608, 118, 40, shade)
+    circle(603, 112, 35, white)
+
+    layer = layer.resize((w, h), Image.Resampling.LANCZOS)
+    return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
 
 def load_card_data(json_path: str, username: str) -> dict:
@@ -56,6 +98,8 @@ def generate_dot_art(img_path: str, offset_x: int, offset_y: int) -> list[str]:
         )
 
     img = Image.open(img_path).convert("RGB")
+    if SANTA_HAT:
+        img = add_santa_hat(img)
     # Preserve aspect ratio with center-crop fit to avoid squishing
     img = ImageOps.fit(img, (IMG_TARGET_COLS, IMG_TARGET_ROWS), method=Image.Resampling.LANCZOS, centering=(0.5, 0.4))
 
