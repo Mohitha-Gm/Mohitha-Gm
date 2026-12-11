@@ -25,7 +25,7 @@ TEXT_START_X = 390
 GRID_PITCH = 5
 IMG_TARGET_COLS = 72
 IMG_TARGET_ROWS = 96
-SANTA_HAT = True  # Festive Christmas cap on the avatar; set False to remove
+SANTA_HAT = False  # Hat is already baked into pfp.jpg; True would draw a second one
 # ==========================================
 
 
