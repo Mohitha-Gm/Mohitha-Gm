@@ -8,7 +8,9 @@ import html
 import json
 import os
 import sys
-from PIL import Image, ImageDraw, ImageEnhance, ImageOps
+import math
+import random
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 # ==========================================
 # CONFIGURATION
@@ -29,45 +31,111 @@ SANTA_HAT = False  # Hat is already baked into pfp.jpg; True would draw a second
 # ==========================================
 
 
-def add_santa_hat(img: Image.Image) -> Image.Image:
-    """Draw a Santa hat on the avatar (coordinates tuned for the 736x736 pfp)."""
-    ss = 4  # supersampling for smooth edges
+def add_santa_hat(img):
+    """Draw a shaded Santa hat tilted back on the avatar (coordinates tuned for the 736x736 pfp)."""
+    rng = random.Random(25)
+    ss = 3  # supersampling for smooth edges
     w, h = img.size
-    s = w / 736
-    layer = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
+    s = w / 736 * ss
+    W, H = w * ss, h * ss
 
     def pts(points):
-        return [(x * s * ss, y * s * ss) for x, y in points]
+        return [(x * s, y * s) for x, y in points]
 
-    def circle(cx, cy, r, fill):
-        d.ellipse(pts([(cx - r, cy - r), (cx + r, cy + r)]), fill=fill)
+    def bez(p0, p1, p2, p3, n=30):
+        out = []
+        for i in range(n + 1):
+            t = i / n
+            u = 1 - t
+            out.append((u**3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t**3 * p3[0],
+                        u**3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t**3 * p3[1]))
+        return out
 
-    red, dark_red = (236, 38, 52, 255), (176, 18, 34, 255)
-    white, shade = (248, 248, 248, 255), (214, 218, 224, 255)
+    def solid(color):
+        return Image.new("RGB", (W, H), color)
 
-    # Hat tilted back: brim higher at the forehead, lower behind the head,
-    # tip drooping backwards (to the right, behind her head)
-    d.polygon(pts([(185, 165), (195, 95), (250, 40), (330, 8), (420, 0), (500, 22),
-                   (565, 65), (612, 118), (590, 175), (578, 212)]), fill=red)
-    d.polygon(pts([(612, 118), (565, 65), (505, 35), (540, 95), (565, 165)]), fill=dark_red)
+    def soft_mask(draw_fn, blur):
+        m = Image.new("L", (W, H), 0)
+        draw_fn(ImageDraw.Draw(m))
+        return m.filter(ImageFilter.GaussianBlur(blur * s))
 
-    # Fluffy white brim
-    x0, y0, x1, y1 = 180, 160, 580, 215
-    d.line(pts([(x0, y0), (x1, y1)]), fill=shade, width=int(66 * s * ss))
-    n = 9
-    for i in range(n + 1):
-        t = i / n
-        cx, cy = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
-        circle(cx, cy + 4, 35, shade)
-        circle(cx, cy - 3, 31, white)
+    base = img.convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
 
-    # Pom-pom
-    circle(608, 118, 40, shade)
-    circle(603, 112, 35, white)
+    # Brim (tilted back: higher over the forehead, lower behind the head)
+    x0, y0, x1, y1 = 228, 172, 546, 206
+    bt = 40  # brim thickness
+    ang = math.atan2(y1 - y0, x1 - x0)
+    nx, ny = -math.sin(ang), math.cos(ang)  # unit normal pointing down
 
-    layer = layer.resize((w, h), Image.Resampling.LANCZOS)
-    return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+    # Soft shadow of the hat on the hair
+    shadow = soft_mask(lambda d: d.line(pts([(x0 + 12, y0 + 24), (x1, y1 + 24)]),
+                                        fill=140, width=int(bt * s)), 12)
+    base = Image.composite(solid((0, 0, 0)), base, shadow)
+
+    # Hat body: cone rising from the brim, flopping back to the right
+    tip = (604, 168)
+    outline = (bez((x0 + 6, y0), (236, 100), (300, 30), (392, 22)) +
+               bez((392, 22), (482, 14), (570, 60), tip)[1:] +
+               bez(tip, (585, 168), (566, 178), (x1 - 4, y1 - 4))[1:])
+    body_mask = soft_mask(lambda d: d.polygon(pts(outline), fill=255), 0.6)
+
+    grad = Image.linear_gradient("L").rotate(-40).resize((W, H))
+    red = Image.composite(solid((112, 6, 16)), solid((222, 32, 42)), grad)
+    # shadowed underside of the flop and the fold line from the peak to the tip
+    fold = soft_mask(lambda d: d.polygon(pts(bez((440, 40), (520, 55), (575, 100), tip) +
+                                             [(560, 182), (500, 120)]), fill=170), 14)
+    red = Image.composite(solid((80, 4, 10)), red, fold)
+    crease = soft_mask(lambda d: d.line(pts(bez((420, 60), (500, 70), (560, 110), (596, 160))),
+                                        fill=200, width=int(5 * s)), 3)
+    red = Image.composite(solid((70, 2, 8)), red, crease)
+    # velvet sheen on the lit side
+    sheen = soft_mask(lambda d: d.line(pts(bez((262, 160), (270, 100), (320, 50), (390, 40))),
+                                       fill=120, width=int(16 * s)), 12)
+    red = Image.composite(solid((250, 96, 96)), red, sheen)
+    base = Image.composite(red, base, body_mask)
+
+    # Brim base band with top-lit shading
+    band = Image.new("L", (W, H), 0)
+    bd = ImageDraw.Draw(band)
+    bd.line(pts([(x0, y0), (x1, y1)]), fill=255, width=int(bt * s))
+    for ex, ey in [(x0, y0), (x1, y1)]:
+        r = bt / 2
+        bd.ellipse(pts([(ex - r, ey - r), (ex + r, ey + r)]), fill=255)
+    band = band.filter(ImageFilter.GaussianBlur(1.5 * s))
+    shade = Image.linear_gradient("L").resize((W, H))  # top light, bottom dark
+    shade = shade.rotate(-math.degrees(ang), center=(W * (x0 + x1) / 1472, H * (y0 + y1) / 1472))
+    lo, hi = (y0 + y1) / 2 - bt / 2, (y0 + y1) / 2 + bt / 2
+    shade = shade.point(lambda v: int(max(0, min(255, (v / 255 * 736 - lo) / (hi - lo) * 255))))
+    fur_col = Image.composite(solid((176, 178, 186)), solid((250, 250, 250)), shade)
+    base = Image.composite(fur_col, base, band)
+
+    # Fur texture: dense small tufts, darker toward the underside
+    tufts = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tufts)
+    for _ in range(2200):
+        t = rng.uniform(-0.03, 1.03)
+        off = max(-0.55, min(0.55, rng.gauss(0, 0.28))) * bt
+        cx = x0 + (x1 - x0) * t + nx * off
+        cy = y0 + (y1 - y0) * t + ny * off
+        g = int(242 - (off / bt + 0.5) * 60 + rng.randint(-14, 8))
+        r = rng.uniform(2.5, 5)
+        td.ellipse(pts([(cx - r, cy - r), (cx + r, cy + r)]), fill=(g, g, g + 4, 230))
+
+    # Pom-pom with fuzzy edge and shading away from the light
+    pcx, pcy, pr = tip[0] - 4, tip[1] - 2, 22
+    for _ in range(900):
+        a = rng.random() * 2 * math.pi
+        dist = math.sqrt(rng.random()) * pr
+        cx, cy = pcx + dist * math.cos(a), pcy + dist * math.sin(a)
+        lit = ((cx - pcx) + (cy - pcy)) / (2 * pr)
+        g = int(max(160, min(252, 236 - lit * 70 + rng.randint(-10, 8))))
+        r = rng.uniform(3, 5.5)
+        td.ellipse(pts([(cx - r, cy - r), (cx + r, cy + r)]), fill=(g, g, g + 4, 255))
+    tufts = tufts.filter(ImageFilter.GaussianBlur(0.9 * s))
+    base = Image.alpha_composite(base.convert("RGBA"), tufts)
+
+    return base.resize((w, h), Image.Resampling.LANCZOS).convert("RGB")
+
 
 
 def load_card_data(json_path: str, username: str) -> dict:
