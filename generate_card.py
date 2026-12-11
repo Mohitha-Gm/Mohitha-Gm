@@ -62,8 +62,8 @@ def add_santa_hat(img):
     base = img.convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
 
     # Brim (tilted back: higher over the forehead, lower behind the head)
-    x0, y0, x1, y1 = 228, 172, 546, 206
-    bt = 40  # brim thickness
+    x0, y0, x1, y1 = 146, 190, 590, 222
+    bt = 46  # brim thickness
     ang = math.atan2(y1 - y0, x1 - x0)
     nx, ny = -math.sin(ang), math.cos(ang)  # unit normal pointing down
 
@@ -73,23 +73,23 @@ def add_santa_hat(img):
     base = Image.composite(solid((0, 0, 0)), base, shadow)
 
     # Hat body: cone rising from the brim, flopping back to the right
-    tip = (604, 168)
-    outline = (bez((x0 + 6, y0), (236, 100), (300, 30), (392, 22)) +
-               bez((392, 22), (482, 14), (570, 60), tip)[1:] +
-               bez(tip, (585, 168), (566, 178), (x1 - 4, y1 - 4))[1:])
+    tip = (618, 192)
+    outline = (bez((x0 + 4, y0), (150, 70), (250, 2), (370, 2)) +
+               bez((370, 2), (490, -2), (602, 60), tip)[1:] +
+               bez(tip, (606, 200), (596, 206), (x1 - 4, y1 - 6))[1:])
     body_mask = soft_mask(lambda d: d.polygon(pts(outline), fill=255), 0.6)
 
     grad = Image.linear_gradient("L").rotate(-40).resize((W, H))
     red = Image.composite(solid((112, 6, 16)), solid((222, 32, 42)), grad)
     # shadowed underside of the flop and the fold line from the peak to the tip
-    fold = soft_mask(lambda d: d.polygon(pts(bez((440, 40), (520, 55), (575, 100), tip) +
-                                             [(560, 182), (500, 120)]), fill=170), 14)
+    fold = soft_mask(lambda d: d.polygon(pts(bez((450, 28), (540, 38), (600, 100), tip) +
+                                             [(585, 212), (520, 130)]), fill=170), 14)
     red = Image.composite(solid((80, 4, 10)), red, fold)
-    crease = soft_mask(lambda d: d.line(pts(bez((420, 60), (500, 70), (560, 110), (596, 160))),
+    crease = soft_mask(lambda d: d.line(pts(bez((440, 45), (520, 55), (585, 110), (612, 182))),
                                         fill=200, width=int(5 * s)), 3)
     red = Image.composite(solid((70, 2, 8)), red, crease)
     # velvet sheen on the lit side
-    sheen = soft_mask(lambda d: d.line(pts(bez((262, 160), (270, 100), (320, 50), (390, 40))),
+    sheen = soft_mask(lambda d: d.line(pts(bez((178, 172), (182, 100), (250, 38), (340, 24))),
                                        fill=120, width=int(16 * s)), 12)
     red = Image.composite(solid((250, 96, 96)), red, sheen)
     base = Image.composite(red, base, body_mask)
@@ -122,7 +122,7 @@ def add_santa_hat(img):
         td.ellipse(pts([(cx - r, cy - r), (cx + r, cy + r)]), fill=(g, g, g + 4, 230))
 
     # Pom-pom with fuzzy edge and shading away from the light
-    pcx, pcy, pr = tip[0] - 4, tip[1] - 2, 22
+    pcx, pcy, pr = tip[0] - 4, tip[1] - 2, 24
     for _ in range(900):
         a = rng.random() * 2 * math.pi
         dist = math.sqrt(rng.random()) * pr
