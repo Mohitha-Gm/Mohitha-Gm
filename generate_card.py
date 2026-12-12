@@ -9,7 +9,6 @@ import json
 import os
 import sys
 import math
-import random
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 # ==========================================
@@ -32,8 +31,7 @@ SANTA_HAT = False  # Hat is already baked into pfp.jpg; True would draw a second
 
 
 def add_santa_hat(img):
-    """Draw a shaded Santa hat tilted back on the avatar (coordinates tuned for the 736x736 pfp)."""
-    rng = random.Random(25)
+    """Draw a Santa hat tilted down to the right with a cream brim (tuned for the 736x736 pfp)."""
     ss = 3  # supersampling for smooth edges
     w, h = img.size
     s = w / 736 * ss
@@ -42,7 +40,7 @@ def add_santa_hat(img):
     def pts(points):
         return [(x * s, y * s) for x, y in points]
 
-    def bez(p0, p1, p2, p3, n=30):
+    def bez(p0, p1, p2, p3, n=40):
         out = []
         for i in range(n + 1):
             t = i / n
@@ -54,87 +52,73 @@ def add_santa_hat(img):
     def solid(color):
         return Image.new("RGB", (W, H), color)
 
-    def soft_mask(draw_fn, blur):
+    def mask(draw_fn, blur=0.6):
         m = Image.new("L", (W, H), 0)
         draw_fn(ImageDraw.Draw(m))
         return m.filter(ImageFilter.GaussianBlur(blur * s))
 
     base = img.convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
 
-    # Brim (tilted back: higher over the forehead, lower behind the head)
-    x0, y0, x1, y1 = 146, 190, 590, 222
-    bt = 46  # brim thickness
-    ang = math.atan2(y1 - y0, x1 - x0)
-    nx, ny = -math.sin(ang), math.cos(ang)  # unit normal pointing down
+    # Brim centre line: high on the left, sloping down to the right, gently arched
+    L, R = (210, 88), (540, 182)
+    centre = bez(L, (320, 92), (440, 130), R)
+    bt = 84  # brim thickness
 
-    # Soft shadow of the hat on the hair
-    shadow = soft_mask(lambda d: d.line(pts([(x0 + 12, y0 + 24), (x1, y1 + 24)]),
-                                        fill=140, width=int(bt * s)), 12)
+    def band(a, b):
+        """Polygon between offsets a and b (fractions of bt, -0.5 = top edge) along the brim."""
+        top, bot = [], []
+        for i, (x, y) in enumerate(centre):
+            j0, j1 = max(0, i - 1), min(len(centre) - 1, i + 1)
+            dx, dy = centre[j1][0] - centre[j0][0], centre[j1][1] - centre[j0][1]
+            n = math.hypot(dx, dy)
+            nx, ny = -dy / n, dx / n  # normal pointing down
+            top.append((x + nx * a * bt, y + ny * a * bt))
+            bot.append((x + nx * b * bt, y + ny * b * bt))
+        return top + bot[::-1]
+
+    # Soft shadow the hat casts on the hair and forehead
+    shadow = mask(lambda d: d.polygon(pts(band(0.3, 0.85)), fill=120), 14)
     base = Image.composite(solid((0, 0, 0)), base, shadow)
 
-    # Hat body: cone rising from the brim, flopping back to the right
-    tip = (618, 192)
-    outline = (bez((x0 + 4, y0), (150, 70), (250, 2), (370, 2)) +
-               bez((370, 2), (490, -2), (602, 60), tip)[1:] +
-               bez(tip, (606, 200), (596, 206), (x1 - 4, y1 - 6))[1:])
-    body_mask = soft_mask(lambda d: d.polygon(pts(outline), fill=255), 0.6)
+    # Red body: rises from the brim, rounds over the top, flops down on the right
+    tip = (596, 205)
+    outline = (bez((214, 60), (220, 8), (290, -22), (385, -18)) +
+               bez((385, -18), (500, -12), (600, 40), tip)[1:] +
+               bez(tip, (585, 214), (566, 210), (552, 172))[1:] +
+               [(x, y) for x, y in reversed(centre)])
+    body = mask(lambda d: d.polygon(pts(outline), fill=255))
+    grad = Image.linear_gradient("L").rotate(-30).resize((W, H))
+    red = Image.composite(solid((176, 14, 26)), solid((232, 40, 46)), grad)
+    # Darker inside of the fold where the top flops over to the right
+    fold = mask(lambda d: d.polygon(pts(bez((392, 30), (470, 34), (530, 80), (548, 150)) +
+                                        [(512, 150), (470, 95), (420, 60)]), fill=200), 16)
+    red = Image.composite(solid((128, 8, 18)), red, fold)
+    sheen = mask(lambda d: d.line(pts(bez((236, 52), (250, 12), (300, -4), (360, -6))),
+                                  fill=110, width=int(18 * s)), 12)
+    red = Image.composite(solid((252, 110, 110)), red, sheen)
+    base = Image.composite(red, base, body)
 
-    grad = Image.linear_gradient("L").rotate(-40).resize((W, H))
-    red = Image.composite(solid((112, 6, 16)), solid((222, 32, 42)), grad)
-    # shadowed underside of the flop and the fold line from the peak to the tip
-    fold = soft_mask(lambda d: d.polygon(pts(bez((450, 28), (540, 38), (600, 100), tip) +
-                                             [(585, 212), (520, 130)]), fill=170), 14)
-    red = Image.composite(solid((80, 4, 10)), red, fold)
-    crease = soft_mask(lambda d: d.line(pts(bez((440, 45), (520, 55), (585, 110), (612, 182))),
-                                        fill=200, width=int(5 * s)), 3)
-    red = Image.composite(solid((70, 2, 8)), red, crease)
-    # velvet sheen on the lit side
-    sheen = soft_mask(lambda d: d.line(pts(bez((178, 172), (182, 100), (250, 38), (340, 24))),
-                                       fill=120, width=int(16 * s)), 12)
-    red = Image.composite(solid((250, 96, 96)), red, sheen)
-    base = Image.composite(red, base, body_mask)
+    # Cream brim, lighter on top and shaded underneath (all shading clipped to the brim)
+    brim_m = mask(lambda d: d.polygon(pts(band(-0.5, 0.5)), fill=255), 1.0)
+    cream = solid((224, 218, 192))
+    cream = Image.composite(solid((240, 236, 218)), cream, mask(lambda d: d.polygon(pts(band(-0.6, -0.08)), fill=190), 9))
+    cream = Image.composite(solid((190, 180, 148)), cream, mask(lambda d: d.polygon(pts(band(0.2, 0.7)), fill=170), 8))
+    noise = Image.effect_noise((W, H), 40).filter(ImageFilter.GaussianBlur(1.2 * s))
+    cream = Image.composite(solid((250, 248, 236)), cream, noise.point(lambda v: max(0, v - 128) // 3))
+    base = Image.composite(cream, base, brim_m)
 
-    # Brim base band with top-lit shading
-    band = Image.new("L", (W, H), 0)
-    bd = ImageDraw.Draw(band)
-    bd.line(pts([(x0, y0), (x1, y1)]), fill=255, width=int(bt * s))
-    for ex, ey in [(x0, y0), (x1, y1)]:
-        r = bt / 2
-        bd.ellipse(pts([(ex - r, ey - r), (ex + r, ey + r)]), fill=255)
-    band = band.filter(ImageFilter.GaussianBlur(1.5 * s))
-    shade = Image.linear_gradient("L").resize((W, H))  # top light, bottom dark
-    shade = shade.rotate(-math.degrees(ang), center=(W * (x0 + x1) / 1472, H * (y0 + y1) / 1472))
-    lo, hi = (y0 + y1) / 2 - bt / 2, (y0 + y1) / 2 + bt / 2
-    shade = shade.point(lambda v: int(max(0, min(255, (v / 255 * 736 - lo) / (hi - lo) * 255))))
-    fur_col = Image.composite(solid((176, 178, 186)), solid((250, 250, 250)), shade)
-    base = Image.composite(fur_col, base, band)
+    # Pom-pom: white sphere lit from the upper left
+    pcx, pcy, pr = 548, 248, 54
+    ball = mask(lambda d: d.ellipse(pts([(pcx - pr, pcy - pr), (pcx + pr, pcy + pr)]), fill=255), 1.0)
+    base = Image.composite(solid((232, 232, 234)), base, ball)
+    dark = mask(lambda d: d.ellipse(pts([(pcx - pr * 0.55, pcy - pr * 0.55), (pcx + pr * 1.6, pcy + pr * 1.6)]), fill=150), 14)
+    base = Image.composite(solid((176, 178, 186)), base, Image.composite(Image.new("L", (W, H), 0), dark,
+                                                                        Image.eval(ball, lambda v: 255 - v)))
+    lite = mask(lambda d: d.ellipse(pts([(pcx - pr * 0.75, pcy - pr * 0.8), (pcx + pr * 0.15, pcy + pr * 0.1)]), fill=220), 12)
+    base = Image.composite(solid((255, 255, 255)), base, Image.composite(Image.new("L", (W, H), 0), lite,
+                                                                        Image.eval(ball, lambda v: 255 - v)))
 
-    # Fur texture: dense small tufts, darker toward the underside
-    tufts = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    td = ImageDraw.Draw(tufts)
-    for _ in range(2200):
-        t = rng.uniform(-0.03, 1.03)
-        off = max(-0.55, min(0.55, rng.gauss(0, 0.28))) * bt
-        cx = x0 + (x1 - x0) * t + nx * off
-        cy = y0 + (y1 - y0) * t + ny * off
-        g = int(242 - (off / bt + 0.5) * 60 + rng.randint(-14, 8))
-        r = rng.uniform(2.5, 5)
-        td.ellipse(pts([(cx - r, cy - r), (cx + r, cy + r)]), fill=(g, g, g + 4, 230))
-
-    # Pom-pom with fuzzy edge and shading away from the light
-    pcx, pcy, pr = tip[0] - 4, tip[1] - 2, 24
-    for _ in range(900):
-        a = rng.random() * 2 * math.pi
-        dist = math.sqrt(rng.random()) * pr
-        cx, cy = pcx + dist * math.cos(a), pcy + dist * math.sin(a)
-        lit = ((cx - pcx) + (cy - pcy)) / (2 * pr)
-        g = int(max(160, min(252, 236 - lit * 70 + rng.randint(-10, 8))))
-        r = rng.uniform(3, 5.5)
-        td.ellipse(pts([(cx - r, cy - r), (cx + r, cy + r)]), fill=(g, g, g + 4, 255))
-    tufts = tufts.filter(ImageFilter.GaussianBlur(0.9 * s))
-    base = Image.alpha_composite(base.convert("RGBA"), tufts)
-
-    return base.resize((w, h), Image.Resampling.LANCZOS).convert("RGB")
+    return base.resize((w, h), Image.Resampling.LANCZOS)
 
 
 
